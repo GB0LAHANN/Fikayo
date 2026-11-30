@@ -14,6 +14,14 @@ const winningLines = [
 ];
 
 function App() {
+  // Player names
+  const [playerNames, setPlayerNames] = useState({
+    X: "",
+    O: "",
+  });
+
+  const [playersEntered, setPlayersEntered] = useState(false);
+
   // Game states
   const [board, setBoard] = useState(Array(9).fill(""));
   const [isXTurn, setIsXTurn] = useState(true);
@@ -30,6 +38,12 @@ function App() {
   const [customTime, setCustomTime] = useState("");
   const [timeLeft, setTimeLeft] = useState(120);
   const [gameStarted, setGameStarted] = useState(false);
+
+  // Grand winner
+  const grandWinner =
+    scores.X >= 3 ? "X" :
+    scores.O >= 3 ? "O" :
+    null;
 
   // Check for winner
   function calculateWinner(squares) {
@@ -53,9 +67,17 @@ function App() {
   const isDraw =
     !winner && board.every((square) => square !== "");
 
+  const roundFinished = winner || isDraw || timeLeft === 0;
+
   // Countdown timer
   useEffect(() => {
-    if (!gameStarted || winner || isDraw || timeLeft === 0) {
+    if (
+      !gameStarted ||
+      winner ||
+      isDraw ||
+      timeLeft === 0 ||
+      grandWinner
+    ) {
       return;
     }
 
@@ -64,14 +86,14 @@ function App() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [gameStarted, winner, isDraw, timeLeft]);
+  }, [gameStarted, winner, isDraw, timeLeft, grandWinner]);
 
-  // Stop game when it ends
+  // Stop game when round ends
   useEffect(() => {
-    if (winner || isDraw || timeLeft === 0) {
+    if (roundFinished || grandWinner) {
       setGameStarted(false);
     }
-  }, [winner, isDraw, timeLeft]);
+  }, [roundFinished, grandWinner]);
 
   // Format timer
   const minutes = Math.floor(timeLeft / 60);
@@ -82,6 +104,8 @@ function App() {
 
   // Select preset time
   function chooseTime(minute) {
+    if (playersEntered) return;
+
     setSelectedTime(minute);
     setCustomTime("");
     setTimeLeft(minute * 60);
@@ -89,6 +113,8 @@ function App() {
 
   // Set custom time
   function setCustomGameTime() {
+    if (playersEntered) return;
+
     const minutes = Number(customTime);
 
     if (
@@ -105,9 +131,29 @@ function App() {
     setTimeLeft(minutes * 60);
   }
 
+  // Handle player name changes
+  function handleNameChange(player, value) {
+    setPlayerNames((previous) => ({
+      ...previous,
+      [player]: value,
+    }));
+  }
+
+  // Enter player names
+  function enterPlayers() {
+    if (!playerNames.X.trim() || !playerNames.O.trim()) {
+      alert("Please enter both players' names.");
+      return;
+    }
+
+    setPlayersEntered(true);
+  }
+
   // Handle square clicks
   function handleClick(index) {
     if (
+      !playersEntered ||
+      grandWinner ||
       board[index] !== "" ||
       winner ||
       isDraw ||
@@ -143,15 +189,27 @@ function App() {
     setIsXTurn(!isXTurn);
   }
 
-  // Restart game
+  // Restart current round
   function restartGame() {
+    if (grandWinner) return;
+
     setBoard(Array(9).fill(""));
     setIsXTurn(true);
     setTimeLeft(selectedTime * 60);
     setGameStarted(false);
   }
 
-  // Reset scores
+  // Start next round
+  function nextRound() {
+    if (grandWinner || !roundFinished) return;
+
+    setBoard(Array(9).fill(""));
+    setIsXTurn(true);
+    setTimeLeft(selectedTime * 60);
+    setGameStarted(false);
+  }
+
+  // Reset entire championship
   function resetScores() {
     setScores({
       X: 0,
@@ -159,7 +217,15 @@ function App() {
       draws: 0,
     });
 
-    restartGame();
+    setBoard(Array(9).fill(""));
+    setIsXTurn(true);
+    setTimeLeft(selectedTime * 60);
+    setGameStarted(false);
+    setPlayersEntered(false);
+    setPlayerNames({
+      X: "",
+      O: "",
+    });
   }
 
   // Main JSX
@@ -167,6 +233,38 @@ function App() {
     <div className="game">
 
       <h1>Tic-Tac-Toe</h1>
+
+      {/* Player Names */}
+      {!playersEntered && (
+        <div className="player-settings">
+          <h3>Enter Player Names</h3>
+
+          <input
+            type="text"
+            placeholder="Enter Player 1 name (X)"
+            value={playerNames.X}
+            onChange={(e) =>
+              handleNameChange("X", e.target.value)
+            }
+          />
+
+          <input
+            type="text"
+            placeholder="Enter Player 2 name (O)"
+            value={playerNames.O}
+            onChange={(e) =>
+              handleNameChange("O", e.target.value)
+            }
+          />
+
+          <button
+            className="restart"
+            onClick={enterPlayers}
+          >
+            Enter
+          </button>
+        </div>
+      )}
 
       {/* Time Settings */}
       <div className="time-settings">
@@ -182,7 +280,7 @@ function App() {
                   : ""
               }
               onClick={() => chooseTime(minute)}
-              disabled={gameStarted}
+              disabled={playersEntered}
             >
               {minute} Min
             </button>
@@ -197,12 +295,12 @@ function App() {
             placeholder="Custom minutes (1-60)"
             value={customTime}
             onChange={(e) => setCustomTime(e.target.value)}
-            disabled={gameStarted}
+            disabled={playersEntered}
           />
 
           <button
             onClick={setCustomGameTime}
-            disabled={gameStarted}
+            disabled={playersEntered}
           >
             Set Time
           </button>
@@ -211,9 +309,17 @@ function App() {
 
       {/* Scoreboard */}
       <div className="scoreboard">
-        <p>Player X: {scores.X}</p>
+        <p>
+          {playerNames.X.trim() || "Player X"}: {scores.X}
+        </p>
+
         <p>Draws: {scores.draws}</p>
-        <p>Player O: {scores.O}</p>
+
+        <p>
+          {playerNames.O.trim() || "Player O"}: {scores.O}
+        </p>
+
+        <h3>First to 3 wins!</h3>
       </div>
 
       {/* Timer */}
@@ -223,45 +329,76 @@ function App() {
       </div>
 
       {/* Game Status */}
-      <h2>
-        {winner
-          ? `Player ${winner} wins!`
-          : isDraw
-          ? "It's a draw!"
-          : timeLeft === 0
-          ? "Time's up!"
-          : `Player ${isXTurn ? "X" : "O"}'s turn`}
-      </h2>
+      {playersEntered && (
+        <h2>
+          {grandWinner
+            ? `${playerNames[grandWinner]} IS THE GRAND WINNER! 🏆`
+            : winner
+            ? `${playerNames[winner]} wins this round!`
+            : isDraw
+            ? "It's a draw!"
+            : timeLeft === 0
+            ? "Time's up!"
+            : `${playerNames[isXTurn ? "X" : "O"]}'s turn`}
+        </h2>
+      )}
 
       {/* Game Board */}
-      <div className="board">
-        {board.map((square, index) => {
-          const isWinningSquare =
-            winner &&
-            winningLines.some(
-              (line) =>
-                line.includes(index) &&
-                line.every((i) => board[i] === winner)
-            );
+      {playersEntered ? (
+        <div className="board">
+          {board.map((square, index) => {
+            const isWinningSquare =
+              winner &&
+              winningLines.some(
+                (line) =>
+                  line.includes(index) &&
+                  line.every((i) => board[i] === winner)
+              );
 
-          return (
-            <button
-              className={`square ${
-                isWinningSquare ? "winning-square" : ""
-              }`}
-              key={index}
-              onClick={() => handleClick(index)}
-            >
-              {square}
-            </button>
-          );
-        })}
-      </div>
+            return (
+              <button
+                className={`square ${
+                  isWinningSquare ? "winning-square" : ""
+                }`}
+                key={index}
+                onClick={() => handleClick(index)}
+                disabled={
+                  !!grandWinner ||
+                  !!winner ||
+                  isDraw ||
+                  timeLeft === 0
+                }
+              >
+                {square}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <h3>Enter both names to start playing!</h3>
+      )}
 
       {/* Game Buttons */}
-      <button className="restart" onClick={restartGame}>
-        Restart Game
-      </button>
+      {playersEntered && (
+        <>
+          <button
+            className="restart"
+            onClick={restartGame}
+            disabled={!!grandWinner}
+          >
+            Restart Game
+          </button>
+
+          {roundFinished && !grandWinner && (
+            <button
+              className="restart"
+              onClick={nextRound}
+            >
+              Next Round
+            </button>
+          )}
+        </>
+      )}
 
       <button className="restart" onClick={resetScores}>
         Reset Scores
