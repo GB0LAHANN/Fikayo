@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
@@ -92,7 +91,7 @@ function App() {
   useEffect(() => {
     const socket = io(`http://${window.location.hostname}:3000`);
 
-    socketRef.current = socket; 
+    socketRef.current = socket;
 
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
@@ -338,7 +337,7 @@ function App() {
       {/* GAME */}
       {gameMode === "playing" && (
         <>
-          {/* SCOREBOARD */}                                                                                                                                                                                                 
+          {/* SCOREBOARD */}
           <div className="scoreboard">
             <p>
               You ({myPlayer}): {scores[myPlayer]}
@@ -430,4 +429,3 @@ function App() {
 }
 
 export default App;
- 
