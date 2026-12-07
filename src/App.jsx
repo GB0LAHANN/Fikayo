@@ -3,6 +3,9 @@ import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
 
+
+
+
 const winningLines = [
   [0, 1, 2],
   [3, 4, 5],
@@ -87,9 +90,9 @@ function App() {
 
   // Socket connection
   useEffect(() => {
-    const socket = io("http://192.168.1.5:3000");
+    const socket = io(`http://${window.location.hostname}:3000`);
 
-    socketRef.current = socket;
+    socketRef.current = socket; 
 
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
