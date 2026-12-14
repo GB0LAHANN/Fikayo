@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
+import {
+  CONNECTION_MODES,
+  getDefaultMode,
+  getServerUrl,
+} from "./config";
 import "./App.css";
-
-
-
 
 const winningLines = [
   [0, 1, 2],
@@ -18,31 +20,21 @@ const winningLines = [
 
 const emptyBoard = Array(9).fill("");
 
-function calculateWinner(squares) {
-  for (const line of winningLines) {
-    const [a, b, c] = line;
-
-    if (
-      squares[a] &&
-      squares[a] === squares[b] &&
-      squares[a] === squares[c]
-    ) {
-      return squares[a];
-    }
-  }
-
-  return null;
-}
-
 function App() {
   // Multiplayer states
   const [myPlayer, setMyPlayer] = useState(null);
   const [roomName, setRoomName] = useState("");
   const [gameMode, setGameMode] = useState("lobby");
-  const [opponentConnected, setOpponentConnected] = useState(false);
+
+  // LAN vs online connection mode (see src/config.js)
+  const [connectionMode, setConnectionMode] = useState(getDefaultMode);
+  const [isConnected, setIsConnected] = useState(false);
 
   const socketRef = useRef(null);
+  const gameModeRef = useRef("lobby");
   const roundNumberRef = useRef(null);
+  const wasRoundFinishedRef = useRef(false);
+  const hadProgressRef = useRef(false);
   const timeUpSentRef = useRef(false);
 
   // Game states
@@ -57,6 +49,7 @@ function App() {
 
   // Timer states
   const [selectedTime, setSelectedTime] = useState(2);
+  const selectedTimeRef = useRef(selectedTime);
   const [timeLeft, setTimeLeft] = useState(120);
   const [gameStarted, setGameStarted] = useState(false);
 
@@ -64,14 +57,9 @@ function App() {
   const [roundFinished, setRoundFinished] = useState(false);
   const [roundWinner, setRoundWinner] = useState(null);
   const [timeUp, setTimeUp] = useState(false);
-  const [duration, setDuration] = useState(120);
+  const [waitingNextRound, setWaitingNextRound] = useState(false);
 
   // Derived values
-  const winner = calculateWinner(board);
-
-  const isDraw =
-    !winner && board.every((square) => square !== "");
-
   const grandWinner =
     scores.X >= 3 ? "X" : scores.O >= 3 ? "O" : null;
 
@@ -87,43 +75,100 @@ function App() {
   const formattedTime =
     `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 
-  // Socket connection
-  useEffect(() => {
-    const socket = io(`http://${window.location.hostname}:3000`);
+  // Server URL for the selected connection mode
+  const serverUrl = getServerUrl(connectionMode);
+  const socketConnected = Boolean(serverUrl) && isConnected;
 
+  function switchConnectionMode(nextMode) {
+    if (nextMode === connectionMode) return;
+    setIsConnected(false);
+    setConnectionMode(nextMode);
+  }
+
+  // Socket connection — re-created whenever the target server URL changes
+  useEffect(() => {
+    function updateGameMode(nextMode) {
+      gameModeRef.current = nextMode;
+      setGameMode(nextMode);
+    }
+
+    function resetToLobby() {
+      updateGameMode("lobby");
+      setMyPlayer(null);
+
+      setBoard(emptyBoard);
+      setIsXTurn(true);
+      setScores({ X: 0, O: 0, draws: 0 });
+
+      setGameStarted(false);
+      setRoundFinished(false);
+      setRoundWinner(null);
+      setTimeUp(false);
+      setWaitingNextRound(false);
+      setTimeLeft(selectedTimeRef.current * 60);
+
+      roundNumberRef.current = null;
+      wasRoundFinishedRef.current = false;
+      hadProgressRef.current = false;
+      timeUpSentRef.current = false;
+    }
+
+    const socket = serverUrl ? io(serverUrl) : null;
     socketRef.current = socket;
+
+    if (!socket) return undefined;
 
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
+      setIsConnected(true);
+    });
+
+    socket.on("disconnect", () => {
+      setIsConnected(false);
+      // Server removes disconnected sockets from rooms; return to lobby if in a room
+      if (gameModeRef.current !== "lobby") {
+        resetToLobby();
+      }
     });
 
     socket.on("connect_error", (error) => {
       console.error("Connection error:", error.message);
+      setIsConnected(false);
     });
 
     // Room created or joined
     socket.on("room-ready", ({ room, player }) => {
       setMyPlayer(player);
       setRoomName(room);
-      setGameMode("waiting");
-      setOpponentConnected(false);
+      updateGameMode("waiting");
     });
 
     // Both players are connected
     socket.on("game-start", ({ duration }) => {
-      setGameMode("playing");
-      setOpponentConnected(true);
+      updateGameMode("playing");
 
-      setDuration(duration);
       setTimeLeft(duration);
       setGameStarted(true);
+      setWaitingNextRound(false);
 
       timeUpSentRef.current = false;
+      wasRoundFinishedRef.current = false;
+      hadProgressRef.current = false;
       roundNumberRef.current = 1;
     });
 
     // Receive updated game state from server
     socket.on("game-state", (data) => {
+      const isBoardEmpty = data.board.every((cell) => cell === "");
+      const areScoresZero =
+        data.scores.X === 0 && data.scores.O === 0 && data.scores.draws === 0;
+      const isNewRound = roundNumberRef.current !== data.roundNumber;
+      const isScoreReset =
+        !data.roundFinished &&
+        isBoardEmpty &&
+        areScoresZero &&
+        (wasRoundFinishedRef.current || hadProgressRef.current);
+
       setBoard(data.board);
       setIsXTurn(data.turn === "X");
       setScores(data.scores);
@@ -132,37 +177,26 @@ function App() {
       setRoundWinner(data.winner);
       setTimeUp(data.timeUp);
 
-      // Reset timer when a new round begins
-      if (roundNumberRef.current !== data.roundNumber) {
-        roundNumberRef.current = data.roundNumber;
+      if (!data.roundFinished) {
+        setWaitingNextRound(false);
+      }
 
+      // Reset timer when a new round begins or scores are reset
+      if (isNewRound || isScoreReset) {
+        roundNumberRef.current = data.roundNumber;
         setTimeLeft(data.duration);
         setGameStarted(true);
-
         timeUpSentRef.current = false;
       }
+
+      wasRoundFinishedRef.current = data.roundFinished;
+      hadProgressRef.current = !isBoardEmpty || !areScoresZero;
     });
 
     // Opponent disconnects
     socket.on("opponent-left", () => {
       alert("Your opponent has left the game.");
-
-      setGameMode("lobby");
-      setMyPlayer(null);
-      setOpponentConnected(false);
-
-      setBoard(emptyBoard);
-      setIsXTurn(true);
-
-      setScores({ X: 0, O: 0, draws: 0 });
-
-      setGameStarted(false);
-      setRoundFinished(false);
-      setRoundWinner(null);
-      setTimeUp(false);
-      setTimeLeft(selectedTime * 60);
-
-      roundNumberRef.current = null;
+      resetToLobby();
     });
 
     // Room errors
@@ -174,10 +208,15 @@ function App() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [selectedTime]);
+  }, [serverUrl]);
 
   // Create room
   function createRoom() {
+    if (!roomName.trim()) {
+      alert("Please enter a room name.");
+      return;
+    }
+
     if (!socketRef.current?.connected) {
       alert("Not connected to the server. Please try again.");
       return;
@@ -214,7 +253,7 @@ function App() {
       timeLeft <= 0 ||
       gameMode !== "playing"
     ) {
-      return;
+      return undefined;
     }
 
     const timer = setInterval(() => {
@@ -233,7 +272,6 @@ function App() {
       !timeUpSentRef.current
     ) {
       timeUpSentRef.current = true;
-
       socketRef.current?.emit("time-up");
     }
   }, [timeLeft, gameStarted, roundFinished]);
@@ -251,8 +289,9 @@ function App() {
 
   // Start next round
   function nextRound() {
-    if (!roundFinished || grandWinner) return;
+    if (!roundFinished || grandWinner || waitingNextRound) return;
 
+    setWaitingNextRound(true);
     socketRef.current?.emit("next-round");
   }
 
@@ -270,6 +309,7 @@ function App() {
     if (gameMode !== "lobby") return;
 
     setSelectedTime(minute);
+    selectedTimeRef.current = minute;
     setTimeLeft(minute * 60);
   }
 
@@ -288,6 +328,43 @@ function App() {
             value={roomName}
             onChange={(e) => setRoomName(e.target.value)}
           />
+
+          {/* CONNECTION MODE */}
+          <div className="time-settings">
+            <h3>Connection Mode</h3>
+
+            <div className="time-options">
+              <button
+                className={
+                  connectionMode === CONNECTION_MODES.LAN
+                    ? "active-time"
+                    : ""
+                }
+                onClick={() => switchConnectionMode(CONNECTION_MODES.LAN)}
+              >
+                Local Network
+              </button>
+
+              <button
+                className={
+                  connectionMode === CONNECTION_MODES.ONLINE
+                    ? "active-time"
+                    : ""
+                }
+                onClick={() => switchConnectionMode(CONNECTION_MODES.ONLINE)}
+              >
+                Online
+              </button>
+            </div>
+
+            <p className="connection-status">
+              {serverUrl
+                ? socketConnected
+                  ? `Connected to ${serverUrl}`
+                  : `Connecting to ${serverUrl}...`
+                : "Online server is not configured. Set VITE_SERVER_URL."}
+            </p>
+          </div>
 
           <div className="time-settings">
             <h3>Choose Game Time</h3>
@@ -414,8 +491,12 @@ function App() {
 
           {/* BUTTONS */}
           {roundFinished && !grandWinner && (
-            <button className="restart" onClick={nextRound}>
-              Next Round
+            <button
+              className="restart"
+              onClick={nextRound}
+              disabled={waitingNextRound}
+            >
+              {waitingNextRound ? "Waiting for opponent..." : "Next Round"}
             </button>
           )}
 
