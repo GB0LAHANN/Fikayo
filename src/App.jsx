@@ -27,7 +27,7 @@ function App() {
   const [roomName, setRoomName] = useState("");
   const [gameMode, setGameMode] = useState("lobby");
 
-  // LAN vs online connection mode (see src/config.js)
+  // LAN vs online connection mode
   const [connectionMode, setConnectionMode] = useState(getDefaultMode);
   const [isConnected, setIsConnected] = useState(false);
 
@@ -37,7 +37,6 @@ function App() {
   const wasRoundFinishedRef = useRef(false);
   const hadProgressRef = useRef(false);
   const timeUpSentRef = useRef(false);
-  const autoJoinAttemptedRef = useRef(false);
 
   // Game states
   const [board, setBoard] = useState(emptyBoard);
@@ -77,26 +76,81 @@ function App() {
   const formattedTime =
     `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 
-  // Server URL for the selected connection mode
+  // Server URL for selected connection mode
   const serverUrl = getServerUrl(connectionMode);
   const socketConnected = Boolean(serverUrl) && isConnected;
 
   function switchConnectionMode(nextMode) {
     if (nextMode === connectionMode) return;
+
     setIsConnected(false);
     setConnectionMode(nextMode);
   }
 
-  // Socket connection — re-created whenever the target server URL changes
+  // Socket connection
   useEffect(() => {
-    const socket = io(`http://${window.location.hostname}:3000`);
+    function updateGameMode(nextMode) {
+      gameModeRef.current = nextMode;
+      setGameMode(nextMode);
+    }
 
+    function resetToLobby() {
+      updateGameMode("lobby");
+      setMyPlayer(null);
+
+      setBoard(emptyBoard);
+      setIsXTurn(true);
+      setScores({ X: 0, O: 0, draws: 0 });
+
+      setGameStarted(false);
+      setRoundFinished(false);
+      setRoundWinner(null);
+      setTimeUp(false);
+      setWaitingNextRound(false);
+      setTimeLeft(selectedTimeRef.current * 60);
+
+      roundNumberRef.current = null;
+      wasRoundFinishedRef.current = false;
+      hadProgressRef.current = false;
+      timeUpSentRef.current = false;
+    }
+
+    const socket = serverUrl ? io(serverUrl) : null;
     socketRef.current = socket;
 
     if (!socket) return undefined;
 
+    // Successfully connected to server
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
+      setIsConnected(true);
+
+      // Automatically join an invited room
+      const params = new URLSearchParams(window.location.search);
+      const invitedRoom = params.get("room");
+
+      if (invitedRoom) {
+        setRoomName(invitedRoom);
+
+        socket.emit("join-room", {
+          roomName: invitedRoom,
+        });
+
+        window.history.replaceState(
+          {},
+          document.title,
+          window.location.pathname
+        );
+      }
+    });
+
+    socket.on("disconnect", () => {
+      setIsConnected(false);
+
+      // Return to lobby if disconnected while in a room
+      if (gameModeRef.current !== "lobby") {
+        resetToLobby();
+      }
     });
 
     socket.on("connect_error", (error) => {
@@ -111,7 +165,7 @@ function App() {
       updateGameMode("waiting");
     });
 
-    // Both players are connected
+    // Both players connected
     socket.on("game-start", ({ duration }) => {
       updateGameMode("playing");
 
@@ -125,12 +179,20 @@ function App() {
       roundNumberRef.current = 1;
     });
 
-    // Receive updated game state from server
+    // Receive updated game state
     socket.on("game-state", (data) => {
-      const isBoardEmpty = data.board.every((cell) => cell === "");
+      const isBoardEmpty = data.board.every(
+        (cell) => cell === ""
+      );
+
       const areScoresZero =
-        data.scores.X === 0 && data.scores.O === 0 && data.scores.draws === 0;
-      const isNewRound = roundNumberRef.current !== data.roundNumber;
+        data.scores.X === 0 &&
+        data.scores.O === 0 &&
+        data.scores.draws === 0;
+
+      const isNewRound =
+        roundNumberRef.current !== data.roundNumber;
+
       const isScoreReset =
         !data.roundFinished &&
         isBoardEmpty &&
@@ -149,7 +211,7 @@ function App() {
         setWaitingNextRound(false);
       }
 
-      // Reset timer when a new round begins or scores are reset
+      // Reset timer when a new round begins or scores reset
       if (isNewRound || isScoreReset) {
         roundNumberRef.current = data.roundNumber;
         setTimeLeft(data.duration);
@@ -170,13 +232,6 @@ function App() {
     // Room errors
     socket.on("room-error", (message) => {
       alert(message);
-
-      // Return to lobby if an invitation cannot be joined
-      if (autoJoinAttemptedRef.current) {
-        setGameMode("lobby");
-        setMyPlayer(null);
-        setOpponentConnected(false);
-      }
     });
 
     return () => {
@@ -187,7 +242,10 @@ function App() {
 
   // Create room
   function createRoom() {
-    
+    if (!roomName.trim()) {
+      alert("Please enter a room name.");
+      return;
+    }
 
     if (!socketRef.current?.connected) {
       alert("Not connected to the server. Please try again.");
@@ -218,33 +276,32 @@ function App() {
   }
 
   // Generate invitation link
-  function getInviteLink() {
-    return `${window.location.origin}/?room=${encodeURIComponent(roomName)}`;
-  }
+  const inviteLink = roomName
+    ? `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(roomName)}`
+    : "";
 
   // Copy invitation link
   async function copyInviteLink() {
     try {
-      await navigator.clipboard.writeText(getInviteLink());
+      await navigator.clipboard.writeText(inviteLink);
       alert("Invitation link copied successfully!");
     } catch (error) {
+      console.error("Copy failed:", error);
       alert("Unable to copy link. Please copy it manually.");
     }
   }
 
-  // Share invitation on WhatsApp
+  // Share invitation through WhatsApp
   function shareOnWhatsApp() {
-    const message = `Join my XandoGames Tic-Tac-Toe game!
+    const message = encodeURIComponent(
+      `Join my Tic-Tac-Toe game!\n\nClick this link to play with me:\n${inviteLink}`
+    );
 
-Room: ${roomName}
-
-Click here to play:
-${getInviteLink()}`;
-
-    const whatsappURL =
-      `https://wa.me/?text=${encodeURIComponent(message)}`;
-
-    window.open(whatsappURL, "_blank");
+    window.open(
+      `https://wa.me/?text=${message}`,
+      "_blank",
+      "noopener,noreferrer"
+    );
   }
 
   // Timer countdown
@@ -265,7 +322,7 @@ ${getInviteLink()}`;
     return () => clearInterval(timer);
   }, [gameStarted, roundFinished, gameMode, timeLeft]);
 
-  // Tell the server when time is up
+  // Tell server when time is up
   useEffect(() => {
     if (
       timeLeft === 0 &&
@@ -342,7 +399,9 @@ ${getInviteLink()}`;
                     ? "active-time"
                     : ""
                 }
-                onClick={() => switchConnectionMode(CONNECTION_MODES.LAN)}
+                onClick={() =>
+                  switchConnectionMode(CONNECTION_MODES.LAN)
+                }
               >
                 Local Network
               </button>
@@ -353,7 +412,9 @@ ${getInviteLink()}`;
                     ? "active-time"
                     : ""
                 }
-                onClick={() => switchConnectionMode(CONNECTION_MODES.ONLINE)}
+                onClick={() =>
+                  switchConnectionMode(CONNECTION_MODES.ONLINE)
+                }
               >
                 Online
               </button>
@@ -368,6 +429,7 @@ ${getInviteLink()}`;
             </p>
           </div>
 
+          {/* GAME TIME */}
           <div className="time-settings">
             <h3>Choose Game Time</h3>
 
@@ -386,6 +448,7 @@ ${getInviteLink()}`;
             </div>
           </div>
 
+          {/* ROOM BUTTONS */}
           <div className="room-buttons">
             <button className="restart" onClick={createRoom}>
               Create Room
@@ -401,7 +464,7 @@ ${getInviteLink()}`;
       {/* WAITING */}
       {gameMode === "waiting" && (
         <div className="player-settings">
-          <h3>Room Created Successfully! 🎉</h3>
+          <h3>Waiting for opponent...</h3>
 
           <p>
             Room: <strong>{roomName}</strong>
@@ -409,17 +472,16 @@ ${getInviteLink()}`;
 
           <p>You are Player {myPlayer}</p>
 
-          <p>Waiting for your opponent...</p>
+          <p>Share this invitation link with your opponent:</p>
 
-          <div className="invite-section">
-            <h3>Invite a Friend</h3>
+          <input
+            type="text"
+            value={inviteLink}
+            readOnly
+            onClick={(e) => e.target.select()}
+          />
 
-            <input
-              type="text"
-              value={getInviteLink()}
-              readOnly
-            />
-
+          <div className="room-buttons">
             <button
               className="restart"
               onClick={copyInviteLink}
@@ -522,7 +584,9 @@ ${getInviteLink()}`;
               onClick={nextRound}
               disabled={waitingNextRound}
             >
-              {waitingNextRound ? "Waiting for opponent..." : "Next Round"}
+              {waitingNextRound
+                ? "Waiting for opponent..."
+                : "Next Round"}
             </button>
           )}
 
