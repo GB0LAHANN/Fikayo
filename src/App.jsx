@@ -1,9 +1,7 @@
+
 import { useState, useEffect, useRef } from "react";
 import { io } from "socket.io-client";
 import "./App.css";
-
-
-
 
 const winningLines = [
   [0, 1, 2],
@@ -44,6 +42,7 @@ function App() {
   const socketRef = useRef(null);
   const roundNumberRef = useRef(null);
   const timeUpSentRef = useRef(false);
+  const autoJoinAttemptedRef = useRef(false);
 
   // Game states
   const [board, setBoard] = useState(emptyBoard);
@@ -89,12 +88,30 @@ function App() {
 
   // Socket connection
   useEffect(() => {
-    const socket = io(`http://${window.location.hostname}:3000`);
+    const socket = io(
+      "https://tic-tac-toe-backend-ma0zjw.fly.dev"
+    );
 
     socketRef.current = socket;
 
     socket.on("connect", () => {
       console.log("Connected to server:", socket.id);
+
+      // Check whether the URL contains an invitation room
+      const inviteRoom = new URLSearchParams(
+        window.location.search
+      ).get("room");
+
+      // Automatically join the invitation room
+      if (inviteRoom && !autoJoinAttemptedRef.current) {
+        autoJoinAttemptedRef.current = true;
+
+        setRoomName(inviteRoom);
+
+        socket.emit("join-room", {
+          roomName: inviteRoom,
+        });
+      }
     });
 
     socket.on("connect_error", (error) => {
@@ -168,6 +185,13 @@ function App() {
     // Room errors
     socket.on("room-error", (message) => {
       alert(message);
+
+      // Return to lobby if an invitation cannot be joined
+      if (autoJoinAttemptedRef.current) {
+        setGameMode("lobby");
+        setMyPlayer(null);
+        setOpponentConnected(false);
+      }
     });
 
     return () => {
@@ -178,6 +202,11 @@ function App() {
 
   // Create room
   function createRoom() {
+    if (!roomName.trim()) {
+      alert("Please enter a room name.");
+      return;
+    }
+
     if (!socketRef.current?.connected) {
       alert("Not connected to the server. Please try again.");
       return;
@@ -204,6 +233,36 @@ function App() {
     socketRef.current.emit("join-room", {
       roomName: roomName.trim(),
     });
+  }
+
+  // Generate invitation link
+  function getInviteLink() {
+    return `${window.location.origin}/?room=${encodeURIComponent(roomName)}`;
+  }
+
+  // Copy invitation link
+  async function copyInviteLink() {
+    try {
+      await navigator.clipboard.writeText(getInviteLink());
+      alert("Invitation link copied successfully!");
+    } catch (error) {
+      alert("Unable to copy link. Please copy it manually.");
+    }
+  }
+
+  // Share invitation on WhatsApp
+  function shareOnWhatsApp() {
+    const message = `Join my XandoGames Tic-Tac-Toe game!
+
+Room: ${roomName}
+
+Click here to play:
+${getInviteLink()}`;
+
+    const whatsappURL =
+      `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+    window.open(whatsappURL, "_blank");
   }
 
   // Timer countdown
@@ -322,7 +381,7 @@ function App() {
       {/* WAITING */}
       {gameMode === "waiting" && (
         <div className="player-settings">
-          <h3>Waiting for opponent...</h3>
+          <h3>Room Created Successfully! 🎉</h3>
 
           <p>
             Room: <strong>{roomName}</strong>
@@ -330,7 +389,31 @@ function App() {
 
           <p>You are Player {myPlayer}</p>
 
-          <p>Share your room name with your opponent.</p>
+          <p>Waiting for your opponent...</p>
+
+          <div className="invite-section">
+            <h3>Invite a Friend</h3>
+
+            <input
+              type="text"
+              value={getInviteLink()}
+              readOnly
+            />
+
+            <button
+              className="restart"
+              onClick={copyInviteLink}
+            >
+              Copy Invitation Link
+            </button>
+
+            <button
+              className="restart"
+              onClick={shareOnWhatsApp}
+            >
+              Share on WhatsApp
+            </button>
+          </div>
         </div>
       )}
 
